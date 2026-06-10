@@ -31,7 +31,7 @@ This pipeline has been developed based on characteristics of FinnGen chip genoty
 4. `snpstats`: Compute qctool snpstats (HWE p, missingness etc.)
 
 - done per chromosome across all genotyping batches
-- HWE p-value for X chromosome is based on genetic females only
+- HWE p-value for the whole X chromosome (non-PAR **and** the pseudoautosomal PAR1/PAR2 regions) is based on genetic females only. males are diploid in PAR but carry independent X- and Y-linked alleles, so where those frequencies differ (e.g. distal PAR2 in Finns) the combined-sample HWE is spuriously violated; females (XX) are the correct reference
 
 5. `gather_snpstats_joint_qc`: Combines snpstats across chromosomes and lists variants to be excluded from all batches based on stats
 

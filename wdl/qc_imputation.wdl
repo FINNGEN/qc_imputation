@@ -545,8 +545,13 @@ task snpstats {
             plink --allow-extra-chr --keep-allele-order --bfile ${outname} --split-x b${genome_build} no-fail --make-bed --out plink_data
             plink --allow-extra-chr --keep-allele-order --bfile plink_data --check-sex ${sep=" " Fs} --out plink_data
             awk '$4==2{ print $1,$2}' plink_data.sexcheck > genetic_females
-            #get non-PAR X variants in genetic females to calculate snpstats from
-            plink --allow-extra-chr --keep-allele-order --bfile plink_data --chr 23 --keep genetic_females --make-bed --out females_only
+            # compute female-only snpstats over ALL X variants (PAR1 + non-PAR + PAR2).
+            # use ${outname} (PAR still merged on chr 23), NOT the split-x plink_data which
+            # moves PAR to chr 25 and would exclude it. males are diploid in PAR but carry
+            # independent X- and Y-linked alleles; where those frequencies differ (e.g.
+            # distal PAR2 in Finns) the combined-sample HWE is spuriously violated, so
+            # females (clean XX) are the correct HWE reference across the whole X chromosome.
+            plink --allow-extra-chr --keep-allele-order --bfile ${outname} --chr 23 --keep genetic_females --make-bed --out females_only
             qctool -g females_only.bed -snp-stats -osnp females_only_chrx.snpstats.txt
 
             # replace X chromosome hwe in snpstats based on females only
@@ -560,7 +565,7 @@ task snpstats {
             FNR<NR && FNR > 1 {
                 id=$h["rsid"]
                 hw=$h["HW_exact_p_value"]
-                if (id in hwes) $h["HW_exact_p_value"]=hwes[id] # update HWE based on females for non-PAR variants
+                if (id in hwes) $h["HW_exact_p_value"]=hwes[id] # update HWE based on females for all X variants (incl. PAR)
                 print $0
             }
             ' <(grep -Ev "^#" females_only_chrx.snpstats.txt) <(grep -Ev "^#" ${outname}.snpstats.txt) > tmp
