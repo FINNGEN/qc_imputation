@@ -44,7 +44,7 @@ workflow qc_imputation {
         }
         # run glm between each batch and panel
         call glm_vs_panel {
-            input: base=sub(sub(basename(vcfs[i], ".vcf"), "_original", ""), ".calls", ""),
+            input: base=sub(sub(basename(sub(vcfs[i], "[.]gz$", ""), ".vcf"), "_original", ""), ".calls", ""),
             beds=[vcf_to_bed.out_bed], bims=[vcf_to_bed.out_bim], fams=[vcf_to_bed.out_fam],
             panel_bed=panel_bed, high_ld_regions=high_ld_regions, docker=docker
         }
@@ -73,7 +73,7 @@ workflow qc_imputation {
     }
 
     scatter (i in range(length(vcfs))) {
-        String base_batch = sub(sub(basename(vcfs[i], ".vcf"), "_original", ""), ".calls", "")
+        String base_batch = sub(sub(basename(sub(vcfs[i], "[.]gz$", ""), ".vcf"), "_original", ""), ".calls", "")
         # get variants to exclude from each batch based on panel comparison and create plot
         call panel_comparison {
             input: base=base_batch,
@@ -120,7 +120,7 @@ workflow qc_imputation {
 
     # create plots per batch
     scatter (i in range(length(vcfs))) {
-        String base2 = sub(sub(basename(vcfs[i], ".vcf"), "_original", ""), ".calls", "")
+        String base2 = sub(sub(basename(sub(vcfs[i], "[.]gz$", ""), ".vcf"), "_original", ""), ".calls", "")
         call plots {
             input: name=base2, joint=false, sexcheck=[batch_qc.sexcheck[i]],
             heterozygosity=[batch_qc.heterozygosity[i]],
@@ -250,7 +250,7 @@ workflow qc_imputation {
 task vcf_to_bed {
 
     File vcf
-    String base = sub(sub(basename(vcf, ".vcf"), "_original", ""), ".calls", "")
+    String base = sub(sub(basename(sub(vcf, "[.]gz$", ""), ".vcf"), "_original", ""), ".calls", "")
     File exclude_samples
     String include_regex
     Float variant_missing_n_batches
@@ -292,7 +292,7 @@ task vcf_to_bed {
 
         # get probe-to-variant mapping before and after aligning and unpacking
         grep -Ev "^#" ${base}.aligned.vcf | awk 'BEGIN{OFS="\t"} {print $3,$1"_"$2"_"$4"_"$5}' > ${base}.original_variants_nofilter.txt
-        grep -Ev "^#" ${vcf} | awk 'BEGIN{OFS="\t"} {print $3,$1"_"$2"_"$4"_"$5}' > ${base}.original_variants_nofilter_prealignment.txt
+        zcat -f ${vcf} | grep -Ev "^#" | awk 'BEGIN{OFS="\t"} {print $3,$1"_"$2"_"$4"_"$5}' > ${base}.original_variants_nofilter_prealignment.txt
         join -t $'\t' -1 1 -2 1 \
         <(sort -k1,1 ${base}.original_variants_nofilter_prealignment.txt) \
         <(sort -k1,1 ${base}.original_variants_nofilter.txt) | \
