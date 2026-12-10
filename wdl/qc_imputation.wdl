@@ -298,10 +298,29 @@ task vcf_to_bed {
         <(sort -k1,1 ${base}.original_variants_nofilter.txt) | \
         awk 'BEGIN{FS=OFS="\t"} {print "${base}",$0}' > ${base}.probe_map.tsv
 
+        # two PASS probesets can genotype the same variant: they would get the same variant id, which
+        # plink 1.9 merges silently and beagle refuses. keep the probeset with the fewest missing
+        # genotypes, on ties the one with the smallest probeset id
+        echo -e "`date`\tlist duplicate probesets of a variant"
+        cut -f1-7 ${base}.aligned.vcf | \
+        awk 'BEGIN{FS="\t"} $1 !~ "^#" && $7 == "PASS" && $5~"^[ATCG]+$" {print $1"_"$2"_"$4"_"$5}' | \
+        LC_ALL=C sort | uniq -d > duplicated_variants.txt
+        awk 'BEGIN{FS=OFS="\t"} NR==FNR{dup[$1]; next}
+            $1 !~ "^#" && $7 == "PASS" && $5~"^[ATCG]+$" && ($1"_"$2"_"$4"_"$5 in dup) {
+                miss=0
+                for(i=10;i<=NF;i++) { split($i,gt,":"); if(gt[1]~/\./) miss++ }
+                print $1"_"$2"_"$4"_"$5,$3,(NF>9 ? miss/(NF-9) : 0)
+            }' duplicated_variants.txt ${base}.aligned.vcf | \
+        LC_ALL=C sort -t $'\t' -k1,1 -k3,3g -k2,2 | \
+        awk 'BEGIN{FS=OFS="\t"} $1!=variant {variant=$1; kept=$2; kept_miss=$3; next}
+            {print $1,$2,$3,kept,kept_miss}' > ${base}.exclude_duplicate_probes.txt
+
         echo -e "`date`\tfilter out non-PASS non-ATCG variants, rename variant ids to chr1_1234_A_T"
-        awk 'BEGIN{OFS="\t"} $1 ~ "^#"{print $0}
+        awk 'BEGIN{OFS="\t"; while((getline line < "${base}.exclude_duplicate_probes.txt") > 0) {split(line,d,"\t"); dup_probe[d[1],d[2]]}}
+            $1 ~ "^#"{print $0}
             $1 !~ "^#" {
                 if( $7 == "PASS" && $5~"^[ATCG]+$") {
+                    if (($1"_"$2"_"$4"_"$5,$3) in dup_probe) next
                     $3=$1"_"$2"_"$4"_"$5
                     print $0
                 } else {
@@ -355,6 +374,8 @@ task vcf_to_bed {
         File exclude_variants = base + ".exclude_variants_nonpass_nonstdalt.txt"
         File all_batch_variants = base + ".original_variants_nofilter.txt"
         File probe_map = base + ".probe_map.tsv"
+        # variant, dropped probeset and its missingness, kept probeset and its missingness
+        File exclude_duplicate_probes = base + ".exclude_duplicate_probes.txt"
         File exclude_variants_missingness = base + ".exclude_variants_single_batch_missingness.txt"
         File exclude_samples_upfront = base + ".exclude_samples_upfront.txt"
     }

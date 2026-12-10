@@ -16,6 +16,7 @@ This pipeline has been developed based on characteristics of FinnGen chip genoty
 - possibility to filter samples based on prefix (in FinnGen we use prefix ^FG here to rid non-FinnGen samples up front)
 - aligns to given human reference genome
 - removes non-PASS variants and non-ATCG variants (CNVs)
+- when several PASS probesets genotype the same variant, keeps the one with the fewest missing genotypes (on ties the smallest probeset id) and lists the dropped ones in `exclude_duplicate_probes`
 
 2. `glm_vs_panel`: Run PLINK glm firth-fallback against imputation panel to detect frequency deviations
 
