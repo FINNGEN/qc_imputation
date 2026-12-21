@@ -16,6 +16,7 @@ This pipeline has been developed based on characteristics of FinnGen chip genoty
 - possibility to filter samples based on prefix (in FinnGen we use prefix ^FG here to rid non-FinnGen samples up front)
 - aligns to given human reference genome
 - removes non-PASS variants and non-ATCG variants (CNVs)
+- when several PASS probesets genotype the same variant, keeps the one with the fewest missing genotypes (on ties the smallest probeset id) and lists the dropped ones in `exclude_duplicate_probes`
 
 2. `glm_vs_panel`: Run PLINK glm firth-fallback against imputation panel to detect frequency deviations
 
@@ -31,7 +32,7 @@ This pipeline has been developed based on characteristics of FinnGen chip genoty
 4. `snpstats`: Compute qctool snpstats (HWE p, missingness etc.)
 
 - done per chromosome across all genotyping batches
-- HWE p-value for X chromosome is based on genetic females only
+- HWE p-value for the whole X chromosome (non-PAR **and** the pseudoautosomal PAR1/PAR2 regions) is based on genetic females only. males are diploid in PAR but carry independent X- and Y-linked alleles, so where those frequencies differ (e.g. distal PAR2 in Finns) the combined-sample HWE is spuriously violated; females (XX) are the correct reference
 
 5. `gather_snpstats_joint_qc`: Combines snpstats across chromosomes and lists variants to be excluded from all batches based on stats
 

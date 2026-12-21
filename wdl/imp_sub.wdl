@@ -7,11 +7,13 @@ workflow imputation {
     Map[Int, String] force_impute_variants
     String exclude_samples
     Map[Int, String] ref_panel
-    String ref_panel_nonPAR
+    String? ref_panel_nonPAR
     String ref_panel_PAR
     Map[Int, String] genetic_maps_eagle
     Map[Int, String] genetic_maps_beagle
     Boolean add_batch_suffix = true
+    # impute PAR1/PAR2 only and skip the non-PAR beagle run; ref_panel_nonPAR is then not needed
+    Boolean par_only = false
     String docker
 
     scatter (i in range(length(beds))) {
@@ -32,6 +34,7 @@ workflow imputation {
                 vcf=plink_to_vcf.vcf,
                 ref_panel_PAR=ref_panel_PAR,
                 ref_panel_nonPAR=ref_panel_nonPAR,
+                par_only=par_only,
                 genetic_maps_eagle=genetic_maps_eagle,
                 genetic_maps_beagle=genetic_maps_beagle,
                 docker=docker
@@ -183,7 +186,9 @@ task phase_impute_X {
     File vcf
     String base = basename(vcf, ".vcf.gz")
     File ref_panel_PAR
-    File ref_panel_nonPAR
+    # optional so that the 25 GB non-PAR panel is not localized when par_only
+    File? ref_panel_nonPAR
+    Boolean par_only = false
     Int PAR1_start = 10001
     Int PAR1_end = 2781479
     Int PAR2_start = 155701383
@@ -220,23 +225,37 @@ task phase_impute_X {
             seed=-99999 \
             nthreads=$n_cpu
 
-        java -Xss5m -Xmx${dollar}{g_mem}g -jar /tools/beagle/beagle.27Jan18.7e1.jar \
-            gt=${base}_for_imputation.vcf.gz \
-            ref=${ref_panel_nonPAR} \
-            map=${genetic_map_beagle} \
-            out=${base}_imputed_nonPAR \
-            niterations=10 \
-            ne=20000 \
-            impute=true \
-            gprobs=true \
-            seed=-99999 \
-            nthreads=$n_cpu
-        
         bcftools index -t -f ${base}_imputed_PAR.vcf.gz
-        bcftools index -t -f ${base}_imputed_nonPAR.vcf.gz
         bcftools view -i 'POS >= ${PAR1_start} & POS <= ${PAR1_end}' ${base}_imputed_PAR.vcf.gz | bgzip > PAR1.vcf.gz
         bcftools view -i 'POS >= ${PAR2_start} & POS <= ${PAR2_end}' ${base}_imputed_PAR.vcf.gz | bgzip > PAR2.vcf.gz
-        bcftools concat PAR1.vcf.gz ${base}_imputed_nonPAR.vcf.gz PAR2.vcf.gz | bgzip > ${base}_imputed.vcf.gz
+
+        if [ "${par_only}" == "true" ]; then
+
+            bcftools concat PAR1.vcf.gz PAR2.vcf.gz | bgzip > ${base}_imputed.vcf.gz
+
+        else
+
+            if [ "${default="NONE" ref_panel_nonPAR}" == "NONE" ]; then
+                echo "ref_panel_nonPAR is required unless par_only is true" >&2
+                exit 1
+            fi
+
+            java -Xss5m -Xmx${dollar}{g_mem}g -jar /tools/beagle/beagle.27Jan18.7e1.jar \
+                gt=${base}_for_imputation.vcf.gz \
+                ref=${default="NONE" ref_panel_nonPAR} \
+                map=${genetic_map_beagle} \
+                out=${base}_imputed_nonPAR \
+                niterations=10 \
+                ne=20000 \
+                impute=true \
+                gprobs=true \
+                seed=-99999 \
+                nthreads=$n_cpu
+
+            bcftools index -t -f ${base}_imputed_nonPAR.vcf.gz
+            bcftools concat PAR1.vcf.gz ${base}_imputed_nonPAR.vcf.gz PAR2.vcf.gz | bgzip > ${base}_imputed.vcf.gz
+
+        fi
 
     >>>
 

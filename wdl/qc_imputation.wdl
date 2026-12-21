@@ -44,7 +44,7 @@ workflow qc_imputation {
         }
         # run glm between each batch and panel
         call glm_vs_panel {
-            input: base=sub(sub(basename(vcfs[i], ".vcf"), "_original", ""), ".calls", ""),
+            input: base=sub(sub(basename(sub(vcfs[i], "[.]gz$", ""), ".vcf"), "_original", ""), ".calls", ""),
             beds=[vcf_to_bed.out_bed], bims=[vcf_to_bed.out_bim], fams=[vcf_to_bed.out_fam],
             panel_bed=panel_bed, high_ld_regions=high_ld_regions, docker=docker
         }
@@ -73,7 +73,7 @@ workflow qc_imputation {
     }
 
     scatter (i in range(length(vcfs))) {
-        String base_batch = sub(sub(basename(vcfs[i], ".vcf"), "_original", ""), ".calls", "")
+        String base_batch = sub(sub(basename(sub(vcfs[i], "[.]gz$", ""), ".vcf"), "_original", ""), ".calls", "")
         # get variants to exclude from each batch based on panel comparison and create plot
         call panel_comparison {
             input: base=base_batch,
@@ -120,7 +120,7 @@ workflow qc_imputation {
 
     # create plots per batch
     scatter (i in range(length(vcfs))) {
-        String base2 = sub(sub(basename(vcfs[i], ".vcf"), "_original", ""), ".calls", "")
+        String base2 = sub(sub(basename(sub(vcfs[i], "[.]gz$", ""), ".vcf"), "_original", ""), ".calls", "")
         call plots {
             input: name=base2, joint=false, sexcheck=[batch_qc.sexcheck[i]],
             heterozygosity=[batch_qc.heterozygosity[i]],
@@ -250,7 +250,7 @@ workflow qc_imputation {
 task vcf_to_bed {
 
     File vcf
-    String base = sub(sub(basename(vcf, ".vcf"), "_original", ""), ".calls", "")
+    String base = sub(sub(basename(sub(vcf, "[.]gz$", ""), ".vcf"), "_original", ""), ".calls", "")
     File exclude_samples
     String include_regex
     Float variant_missing_n_batches
@@ -292,16 +292,35 @@ task vcf_to_bed {
 
         # get probe-to-variant mapping before and after aligning and unpacking
         grep -Ev "^#" ${base}.aligned.vcf | awk 'BEGIN{OFS="\t"} {print $3,$1"_"$2"_"$4"_"$5}' > ${base}.original_variants_nofilter.txt
-        grep -Ev "^#" ${vcf} | awk 'BEGIN{OFS="\t"} {print $3,$1"_"$2"_"$4"_"$5}' > ${base}.original_variants_nofilter_prealignment.txt
+        zcat -f ${vcf} | grep -Ev "^#" | awk 'BEGIN{OFS="\t"} {print $3,$1"_"$2"_"$4"_"$5}' > ${base}.original_variants_nofilter_prealignment.txt
         join -t $'\t' -1 1 -2 1 \
         <(sort -k1,1 ${base}.original_variants_nofilter_prealignment.txt) \
         <(sort -k1,1 ${base}.original_variants_nofilter.txt) | \
         awk 'BEGIN{FS=OFS="\t"} {print "${base}",$0}' > ${base}.probe_map.tsv
 
+        # two PASS probesets can genotype the same variant: they would get the same variant id, which
+        # plink 1.9 merges silently and beagle refuses. keep the probeset with the fewest missing
+        # genotypes, on ties the one with the smallest probeset id
+        echo -e "`date`\tlist duplicate probesets of a variant"
+        cut -f1-7 ${base}.aligned.vcf | \
+        awk 'BEGIN{FS="\t"} $1 !~ "^#" && $7 == "PASS" && $5~"^[ATCG]+$" {print $1"_"$2"_"$4"_"$5}' | \
+        LC_ALL=C sort | uniq -d > duplicated_variants.txt
+        awk 'BEGIN{FS=OFS="\t"} NR==FNR{dup[$1]; next}
+            $1 !~ "^#" && $7 == "PASS" && $5~"^[ATCG]+$" && ($1"_"$2"_"$4"_"$5 in dup) {
+                miss=0
+                for(i=10;i<=NF;i++) { split($i,gt,":"); if(gt[1]~/\./) miss++ }
+                print $1"_"$2"_"$4"_"$5,$3,(NF>9 ? miss/(NF-9) : 0)
+            }' duplicated_variants.txt ${base}.aligned.vcf | \
+        LC_ALL=C sort -t $'\t' -k1,1 -k3,3g -k2,2 | \
+        awk 'BEGIN{FS=OFS="\t"} $1!=variant {variant=$1; kept=$2; kept_miss=$3; next}
+            {print $1,$2,$3,kept,kept_miss}' > ${base}.exclude_duplicate_probes.txt
+
         echo -e "`date`\tfilter out non-PASS non-ATCG variants, rename variant ids to chr1_1234_A_T"
-        awk 'BEGIN{OFS="\t"} $1 ~ "^#"{print $0}
+        awk 'BEGIN{OFS="\t"; while((getline line < "${base}.exclude_duplicate_probes.txt") > 0) {split(line,d,"\t"); dup_probe[d[1],d[2]]}}
+            $1 ~ "^#"{print $0}
             $1 !~ "^#" {
                 if( $7 == "PASS" && $5~"^[ATCG]+$") {
+                    if (($1"_"$2"_"$4"_"$5,$3) in dup_probe) next
                     $3=$1"_"$2"_"$4"_"$5
                     print $0
                 } else {
@@ -355,6 +374,8 @@ task vcf_to_bed {
         File exclude_variants = base + ".exclude_variants_nonpass_nonstdalt.txt"
         File all_batch_variants = base + ".original_variants_nofilter.txt"
         File probe_map = base + ".probe_map.tsv"
+        # variant, dropped probeset and its missingness, kept probeset and its missingness
+        File exclude_duplicate_probes = base + ".exclude_duplicate_probes.txt"
         File exclude_variants_missingness = base + ".exclude_variants_single_batch_missingness.txt"
         File exclude_samples_upfront = base + ".exclude_samples_upfront.txt"
     }
@@ -545,8 +566,13 @@ task snpstats {
             plink --allow-extra-chr --keep-allele-order --bfile ${outname} --split-x b${genome_build} no-fail --make-bed --out plink_data
             plink --allow-extra-chr --keep-allele-order --bfile plink_data --check-sex ${sep=" " Fs} --out plink_data
             awk '$4==2{ print $1,$2}' plink_data.sexcheck > genetic_females
-            #get non-PAR X variants in genetic females to calculate snpstats from
-            plink --allow-extra-chr --keep-allele-order --bfile plink_data --chr 23 --keep genetic_females --make-bed --out females_only
+            # compute female-only snpstats over ALL X variants (PAR1 + non-PAR + PAR2).
+            # use ${outname} (PAR still merged on chr 23), NOT the split-x plink_data which
+            # moves PAR to chr 25 and would exclude it. males are diploid in PAR but carry
+            # independent X- and Y-linked alleles; where those frequencies differ (e.g.
+            # distal PAR2 in Finns) the combined-sample HWE is spuriously violated, so
+            # females (clean XX) are the correct HWE reference across the whole X chromosome.
+            plink --allow-extra-chr --keep-allele-order --bfile ${outname} --chr 23 --keep genetic_females --make-bed --out females_only
             qctool -g females_only.bed -snp-stats -osnp females_only_chrx.snpstats.txt
 
             # replace X chromosome hwe in snpstats based on females only
@@ -560,7 +586,7 @@ task snpstats {
             FNR<NR && FNR > 1 {
                 id=$h["rsid"]
                 hw=$h["HW_exact_p_value"]
-                if (id in hwes) $h["HW_exact_p_value"]=hwes[id] # update HWE based on females for non-PAR variants
+                if (id in hwes) $h["HW_exact_p_value"]=hwes[id] # update HWE based on females for all X variants (incl. PAR)
                 print $0
             }
             ' <(grep -Ev "^#" females_only_chrx.snpstats.txt) <(grep -Ev "^#" ${outname}.snpstats.txt) > tmp
